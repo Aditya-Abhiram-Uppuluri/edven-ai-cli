@@ -5,6 +5,8 @@ import { fileURLToPath } from "node:url";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { buildApp } from "../../backend/src/app.ts";
 import type { User } from "../../backend/src/auth.ts";
+import type { Db } from "../../backend/src/db.ts";
+import { testDb } from "../../backend/test/helpers.ts";
 import { streamMock } from "../../backend/src/providers/mock.ts";
 import { ProviderError } from "../../backend/src/providers/types.ts";
 import { assertSafeUrl, parseEvents } from "../src/api.ts";
@@ -27,28 +29,32 @@ function runCli(baseUrl: string, input: string[], args: string[] = []) {
 
 describe("edven-ai against a real backend", () => {
   const user: User = { id: "t:dev", email: "dev@edvenswa.local", roles: ["Engineer"] };
-  const app = buildApp({
-    authenticate: async () => user,
-    models: [
-      { id: "mock", name: "Mock", stream: streamMock },
-      { id: "mock-2", name: "Second", stream: streamMock },
-      {
-        id: "fails",
-        name: "Fails",
-        stream: async function* () {
-          yield "partial";
-          throw new ProviderError("The model declined this request.");
-        },
+  let db: Db;
+  let app: ReturnType<typeof buildApp>;
+  const models = () => [
+    { id: "mock", name: "Mock", stream: streamMock },
+    { id: "mock-2", name: "Second", stream: streamMock },
+    {
+      id: "fails",
+      name: "Fails",
+      stream: async function* () {
+        yield "partial";
+        throw new ProviderError("The model declined this request.");
       },
-    ],
-  });
+    },
+  ];
   let url = "";
 
   beforeAll(async () => {
+    db = await testDb();
+    app = buildApp({ authenticate: async () => user, db, models: models() });
     await app.listen({ host: "127.0.0.1", port: 0 });
     url = `http://127.0.0.1:${(app.server.address() as AddressInfo).port}`;
   });
-  afterAll(() => app.close());
+  afterAll(async () => {
+    await app.close();
+    await db.close();
+  });
 
   it("shows who is signed in, chats with context, and exits", async () => {
     const { code, output } = await runCli(url, ["hello", "again", "/exit"]);

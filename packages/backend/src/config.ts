@@ -7,6 +7,8 @@ export interface Config {
   auth:
     | { type: "entra"; tenantId: string; audience: string }
     | { type: "dev"; identity: { email: string; roles: string[] } };
+  /** Unset only in dev mode, which then uses an in-memory embedded database. */
+  databaseUrl?: string;
   anthropicApiKey?: string;
   openaiApiKey?: string;
   mockModel: boolean;
@@ -58,11 +60,17 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     );
   }
 
+  const databaseUrl = env.DATABASE_URL || undefined;
+  if (!databaseUrl && !dev) {
+    throw new Error("Set DATABASE_URL to the Postgres database, e.g. postgres://localhost/edven_ai.");
+  }
+
   return {
     host,
     port,
     logLevel: env.LOG_LEVEL || "info",
     auth,
+    ...(databaseUrl ? { databaseUrl } : {}),
     anthropicApiKey: env.ANTHROPIC_API_KEY || undefined,
     openaiApiKey: env.OPENAI_API_KEY || undefined,
     mockModel: dev,

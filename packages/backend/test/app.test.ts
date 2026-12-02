@@ -1,19 +1,27 @@
 import { Writable } from "node:stream";
-import { describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import type { AddressInfo } from "node:net";
 import { AGENTS } from "../src/agents.ts";
 import { buildApp } from "../src/app.ts";
 import { devAuthenticate, type User } from "../src/auth.ts";
 import { loadConfig } from "../src/config.ts";
+import { ConversationStore } from "../src/conversations.ts";
+import { type Db, migrate } from "../src/db.ts";
 import type { Model } from "../src/models.ts";
 import { streamMock } from "../src/providers/mock.ts";
 import { ProviderError } from "../src/providers/types.ts";
+import { newEmployee, testDb } from "./helpers.ts";
 
 const mock: Model = { id: "mock", name: "Mock", stream: streamMock };
-const employee: User = { id: "t:a", email: "a@edvenswa.local", roles: [] };
 
-function appFor(user: User | null = employee, models: Model[] = [mock], logger?: object) {
-  return buildApp({ authenticate: async () => user, models, ...(logger ? { logger } : {}) });
+let db: Db;
+beforeAll(async () => {
+  db = await testDb();
+});
+afterAll(() => db.close());
+
+function appFor(user: User | null = newEmployee(), models: Model[] = [mock], logger?: object) {
+  return buildApp({ authenticate: async () => user, db, models, ...(logger ? { logger } : {}) });
 }
 
 const chat = (app: ReturnType<typeof appFor>, body: object) =>
@@ -82,19 +90,21 @@ describe("conversations", () => {
   });
 
   it("doesn't let one user read or continue another user's conversation", async () => {
-    let user = employee;
-    const app = buildApp({ authenticate: async () => user, models: [mock] });
+    let user = newEmployee();
+    const app = buildApp({ authenticate: async () => user, db, models: [mock] });
     const { conversationId } = events((await chat(app, { message: "secret" })).payload)[0];
 
-    user = { id: "t:b", email: "b@edvenswa.local", roles: [] };
+    user = newEmployee();
     expect((await app.inject({ url: `/v1/conversations/${conversationId}` })).statusCode).toBe(404);
     expect((await chat(app, { message: "hi", conversationId })).statusCode).toBe(404);
     expect((await app.inject({ url: "/v1/conversations" })).json()).toEqual([]);
   });
 
   it("doesn't let a conversation move to another agent", async () => {
+    const user = newEmployee();
     const app = buildApp({
-      authenticate: async () => ({ id: "t:e", email: "e@edvenswa.local", roles: ["Engineer"] }),
+      authenticate: async () => user,
+      db,
       models: [mock],
       agents: { ...AGENTS, coding: { ...AGENTS.coding, available: true } },
     });
@@ -116,7 +126,7 @@ describe("conversations", () => {
         throw new Error("aborted");
       },
     };
-    const app = appFor(employee, [slow]);
+    const app = appFor(newEmployee(), [slow]);
     await app.listen({ host: "127.0.0.1", port: 0 });
     const url = `http://127.0.0.1:${(app.server.address() as AddressInfo).port}`;
     const client = new AbortController();
@@ -134,6 +144,53 @@ describe("conversations", () => {
   });
 });
 
+describe("persistence", () => {
+  it("keeps conversations when the backend restarts", async () => {
+    const user = newEmployee();
+    const before = buildApp({ authenticate: async () => user, db, models: [mock] });
+    const { conversationId } = events((await chat(before, { message: "remember me" })).payload)[0];
+    await before.close();
+
+    const after = buildApp({ authenticate: async () => user, db, models: [mock] });
+    const [summary] = (await after.inject({ url: "/v1/conversations" })).json();
+    expect(summary).toMatchObject({ id: conversationId, agent: "general", title: "remember me" });
+    const next = events((await chat(after, { message: "still there?", conversationId })).payload);
+    const reply = next.filter((event) => event.type === "text").map((event) => event.text).join("");
+    expect(reply).toBe("[mock reply, turn 2] You said: still there?");
+  });
+
+  it("records who signed in and audits each chat without its content", async () => {
+    const user = newEmployee();
+    const app = appFor(user);
+    await app.inject({ url: "/v1/me" });
+    expect(await db.query("select email from users where id = $1", [user.id])).toEqual([{ email: user.email }]);
+
+    const { conversationId } = events((await chat(app, { message: "confidential plan" })).payload)[0];
+    const rows = await db.query<{ action: string; details: object }>(
+      "select action, details from audit_log where user_id = $1",
+      [user.id],
+    );
+    expect(rows).toEqual([{ action: "chat", details: { agent: "general", model: "mock", conversation: conversationId } }]);
+    expect(JSON.stringify(rows)).not.toContain("confidential");
+  });
+
+  it("refuses to store a turn in another user's conversation", async () => {
+    const store = new ConversationStore(db);
+    const owner = newEmployee();
+    const conversation = store.create(owner.id, "general", "mine");
+    await store.appendTurn(owner, conversation, "mine", "ok");
+    await expect(store.appendTurn(newEmployee(), conversation, "theirs", "no")).rejects.toThrow(/another user/);
+    expect((await store.get(conversation.id, owner.id))?.messages).toHaveLength(2);
+  });
+
+  it("applies each migration once", async () => {
+    await migrate(db);
+    await migrate(db);
+    const applied = await db.query<{ name: string }>("select name from schema_migrations");
+    expect(applied.map(({ name }) => name)).toEqual(["0001_init.sql"]);
+  });
+});
+
 describe("provider failures", () => {
   const failing = (error: Error): Model => ({
     id: "mock",
@@ -145,13 +202,13 @@ describe("provider failures", () => {
   });
 
   it("hides internal errors, shows ProviderError messages, and stores neither turn", async () => {
-    const hidden = appFor(employee, [failing(new Error("sk-secret-detail"))]);
+    const hidden = appFor(newEmployee(), [failing(new Error("sk-secret-detail"))]);
     const response = await chat(hidden, { message: "hi" });
     expect(response.payload).not.toContain("sk-secret-detail");
     expect(events(response.payload).at(-1).type).toBe("error");
     expect((await hidden.inject({ url: "/v1/conversations" })).json()).toEqual([]);
 
-    const shown = appFor(employee, [failing(new ProviderError("The model declined this request."))]);
+    const shown = appFor(newEmployee(), [failing(new ProviderError("The model declined this request."))]);
     expect(events((await chat(shown, { message: "hi" })).payload).at(-1).message).toBe(
       "The model declined this request.",
     );
@@ -165,7 +222,7 @@ describe("provider failures", () => {
         done();
       },
     });
-    const app = appFor(employee, [mock], { level: "info", stream });
+    const app = appFor(newEmployee(), [mock], { level: "info", stream });
     await chat(app, { message: "confidential-salary-question" });
     expect(logs).toContain("chat completed");
     expect(logs).not.toContain("confidential-salary-question");
@@ -182,9 +239,20 @@ describe("config", () => {
   const api = "22222222-2222-2222-2222-222222222222";
 
   it("uses Entra sign-in, without the Mock model, when Entra is configured", () => {
-    const config = loadConfig({ EDVEN_ENTRA_TENANT_ID: tenant, EDVEN_API_CLIENT_ID: api, HOST: "0.0.0.0" });
+    const config = loadConfig({
+      EDVEN_ENTRA_TENANT_ID: tenant,
+      EDVEN_API_CLIENT_ID: api,
+      HOST: "0.0.0.0",
+      DATABASE_URL: "postgres://db/edven_ai",
+    });
     expect(config.auth).toEqual({ type: "entra", tenantId: tenant, audience: api });
     expect(config.mockModel).toBe(false);
+    expect(config.databaseUrl).toBe("postgres://db/edven_ai");
+  });
+
+  it("requires a real database outside dev mode, and allows the in-memory one in dev", () => {
+    expect(() => loadConfig({ EDVEN_ENTRA_TENANT_ID: tenant, EDVEN_API_CLIENT_ID: api })).toThrow(/DATABASE_URL/);
+    expect(loadConfig({ EDVEN_ENV: "dev" }).databaseUrl).toBeUndefined();
   });
 
   it.each([{ EDVEN_ENTRA_TENANT_ID: tenant }, { EDVEN_API_CLIENT_ID: api }, { EDVEN_ENTRA_TENANT_ID: "common", EDVEN_API_CLIENT_ID: api }])(

@@ -1,8 +1,10 @@
 import { createLocalJWKSet, exportJWK, generateKeyPair, type JWTPayload, SignJWT } from "jose";
-import { beforeAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { buildApp } from "../src/app.ts";
 import { entraAuthenticate } from "../src/auth.ts";
+import type { Db } from "../src/db.ts";
 import { streamMock } from "../src/providers/mock.ts";
+import { testDb } from "./helpers.ts";
 
 // Real signature checks against locally generated keys, standing in for the tenant's published keys.
 const tenant = "11111111-1111-1111-1111-111111111111";
@@ -13,8 +15,11 @@ type Key = Awaited<ReturnType<typeof generateKeyPair>>["privateKey"];
 let sign: (claims: JWTPayload, options?: { key?: Key }) => Promise<string>;
 let app: ReturnType<typeof buildApp>;
 let wrongKey: Key;
+let db: Db;
+afterAll(() => db.close());
 
 beforeAll(async () => {
+  db = await testDb();
   const { privateKey, publicKey } = await generateKeyPair("RS256");
   const other = await generateKeyPair("RS256");
   const jwk = { ...(await exportJWK(publicKey)), kid: "k1", alg: "RS256" };
@@ -23,6 +28,7 @@ beforeAll(async () => {
   wrongKey = other.privateKey;
   app = buildApp({
     authenticate: entraAuthenticate({ tenantId: tenant, audience: api, keys: createLocalJWKSet({ keys: [jwk] }) }),
+    db,
     models: [{ id: "mock", name: "Mock", stream: streamMock }],
   });
 });
