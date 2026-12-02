@@ -1,11 +1,13 @@
 import type { AgentId, AgentInfo } from "@edven-ai/protocol";
+import { type Tool, toToolInfo } from "./tools.ts";
 
 /**
  * Every signed-in employee can use every agent. What each employee may see or do is decided per tool,
  * on the backend, when the tool runs.
  */
-export interface Agent extends AgentInfo {
+export interface Agent extends Omit<AgentInfo, "tools"> {
   systemPrompt: string;
+  tools: Tool[];
 }
 
 const BASE_PROMPT = "You are edven-ai, Edvenswa's internal AI assistant, used from a terminal.";
@@ -38,5 +40,5 @@ export const AGENTS: Record<AgentId, Agent> = {
 };
 
 export function toAgentInfo({ id, name, description, available, tools }: Agent): AgentInfo {
-  return { id, name, description, available, tools };
+  return { id, name, description, available, tools: tools.map(toToolInfo) };
 }

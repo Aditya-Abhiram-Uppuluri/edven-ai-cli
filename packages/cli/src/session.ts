@@ -1,5 +1,5 @@
 import { styleText } from "node:util";
-import type { AgentInfo, MeResponse } from "@edven-ai/protocol";
+import type { AgentInfo, ChatRequest, MeResponse, PendingAction } from "@edven-ai/protocol";
 import { type ApiClient, BackendError } from "./api.ts";
 import type { EntraSignIn } from "./auth.ts";
 
@@ -56,31 +56,53 @@ export class Session {
       this.print(red("No models are available. Set a provider API key on the backend."));
       return;
     }
+    let request: ChatRequest = {
+      agent: this.agent.id,
+      model: this.model,
+      message,
+      ...(this.conversationId ? { conversationId: this.conversationId } : {}),
+    };
+    for (;;) {
+      const actions = await this.#stream(request);
+      if (!actions || !this.conversationId) return;
+      const approvals = await this.#approve(actions);
+      if (!approvals) return;
+      request = { agent: this.agent.id, model: this.model, approvals, conversationId: this.conversationId };
+    }
+  }
+
+  /** Streams one request. Returns the actions waiting for approval, if the agent asked for any. */
+  async #stream(request: ChatRequest): Promise<PendingAction[] | undefined> {
     const abort = new AbortController();
     this.io.onInterrupt(() => abort.abort());
     let startedId: string | undefined;
-    let wroteText = false;
+    let midLine = false;
+    const endLine = () => {
+      if (midLine) this.print();
+      midLine = false;
+    };
     try {
-      const events = this.api.chat(
-        {
-          agent: this.agent.id,
-          model: this.model,
-          message,
-          ...(this.conversationId ? { conversationId: this.conversationId } : {}),
-        },
-        abort.signal,
-      );
-      for await (const event of events) {
+      for await (const event of this.api.chat(request, abort.signal)) {
         if (event.type === "start") {
           startedId = event.conversationId;
         } else if (event.type === "text") {
           this.io.write(event.text);
-          wroteText = true;
+          midLine = !event.text.endsWith("\n");
+        } else if (event.type === "tool_start") {
+          endLine();
+          this.print(dim(`↳ ${event.description}`));
+        } else if (event.type === "tool_end") {
+          if (!event.ok) this.print(red(`  ${event.error ?? "Failed."}`));
         } else if (event.type === "error") {
-          this.print(`${wroteText ? "\n" : ""}${red(event.message)}`);
+          endLine();
+          this.print(red(event.message));
         } else {
-          // The backend saves a turn only when it completes, so only now does the id exist there.
+          // The backend saves a request's work only when it ends well, so only now does the id exist there.
           this.conversationId = startedId;
+          if (event.type === "approval") {
+            endLine();
+            return event.actions;
+          }
           this.print();
         }
       }
@@ -88,11 +110,30 @@ export class Session {
       if ((error as Error).name === "AbortError") {
         this.print(dim("\n(cancelled)"));
       } else {
-        if (wroteText && error instanceof BackendError) this.print();
+        if (error instanceof BackendError) endLine();
         throw error;
       }
     } finally {
       this.io.onInterrupt(null);
     }
+    return undefined;
+  }
+
+  /** Asks about each action. Undefined if input ended before every action had an answer. */
+  async #approve(actions: PendingAction[]): Promise<Record<string, boolean> | undefined> {
+    this.print(bold(actions.length === 1 ? "Approval needed:" : `Approval needed for ${actions.length} actions:`));
+    const approvals: Record<string, boolean> = {};
+    for (const { id, description, input } of actions) {
+      const json = JSON.stringify(input);
+      this.print(`  ${description}`);
+      this.print(dim(`  ${json.length > 500 ? `${json.slice(0, 500)}…` : json}`));
+      const answer = await this.io.readLine("  Approve? [y/N] ");
+      if (answer === undefined) {
+        this.print(dim("Not approved. Your next message will cancel it."));
+        return undefined;
+      }
+      approvals[id] = /^y(es)?$/i.test(answer.trim());
+    }
+    return approvals;
   }
 }

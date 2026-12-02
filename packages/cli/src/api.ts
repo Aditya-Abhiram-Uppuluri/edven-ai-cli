@@ -89,7 +89,7 @@ export class ApiClient {
     let finished = false;
     try {
       for await (const event of parseEvents(response.body)) {
-        finished ||= event.type === "done" || event.type === "error";
+        finished ||= event.type === "done" || event.type === "error" || event.type === "approval";
         yield event;
       }
     } catch (error) {

@@ -5,7 +5,8 @@ import { AccessDenied, type Authenticate, type User } from "./auth.ts";
 import { audit, type Conversation, ConversationStore, recordUser } from "./conversations.ts";
 import type { Db } from "./db.ts";
 import type { Model } from "./models.ts";
-import { ProviderError } from "./providers/types.ts";
+import { ProviderError, textMessages } from "./providers/types.ts";
+import { pendingCalls, runTurn, TurnError } from "./turn.ts";
 
 declare module "fastify" {
   interface FastifyRequest {
@@ -24,14 +25,18 @@ interface AppOptions {
 
 const chatBodySchema = {
   type: "object",
-  required: ["agent", "model", "message"],
+  required: ["agent", "model"],
   additionalProperties: false,
   properties: {
     agent: { type: "string", enum: Object.keys(AGENTS) },
     model: { type: "string", maxLength: 100 },
     message: { type: "string", minLength: 1, maxLength: 200_000 },
+    approvals: { type: "object", minProperties: 1, maxProperties: 100, additionalProperties: { type: "boolean" } },
     conversationId: { type: "string", maxLength: 100 },
   },
+  // Either a message, or answers to the pending actions of an existing conversation.
+  oneOf: [{ required: ["message"] }, { required: ["approvals"] }],
+  dependencies: { approvals: ["conversationId"] },
 };
 
 function summarize({ id, agent, title, updatedAt }: Conversation): ConversationSummary {
@@ -65,7 +70,7 @@ export function buildApp({ authenticate, db, models, agents = AGENTS, logger = f
         email,
         roles,
         agents: Object.values(agents).map(toAgentInfo),
-        models: models.map(({ id, name }) => ({ id, name })),
+        models: models.map(({ id, name, tools }) => ({ id, name, tools })),
         defaultModel: models[0]?.id ?? null,
       };
     });
@@ -75,14 +80,14 @@ export function buildApp({ authenticate, db, models, agents = AGENTS, logger = f
     v1.get<{ Params: { id: string } }>("/conversations/:id", async (request, reply) => {
       const conversation = await conversations.get(request.params.id, request.user.id);
       if (!conversation) return reply.code(404).send({ error: "Conversation not found." });
-      return { ...summarize(conversation), messages: conversation.messages };
+      return { ...summarize(conversation), messages: textMessages(conversation.transcript) };
     });
 
     v1.post<{ Body: ChatRequest }>(
       "/chat",
       { schema: { body: chatBodySchema } },
       async (request, reply) => {
-        const { model: modelId, message, conversationId } = request.body;
+        const { model: modelId, message, approvals, conversationId } = request.body;
         const agent = agents[request.body.agent];
 
         if (!agent.available) {
@@ -91,6 +96,10 @@ export function buildApp({ authenticate, db, models, agents = AGENTS, logger = f
         const model = models.find(({ id }) => id === modelId);
         if (!model) {
           return reply.code(400).send({ error: `Model not available: ${modelId}` });
+        }
+        if (agent.tools.length > 0 && !model.tools) {
+          const error = `${model.name} can't use tools, which the ${agent.name} agent needs. Choose another model.`;
+          return reply.code(400).send({ error });
         }
 
         let conversation: Conversation;
@@ -103,9 +112,21 @@ export function buildApp({ authenticate, db, models, agents = AGENTS, logger = f
           }
           conversation = existing;
         } else {
-          conversation = conversations.create(request.user.id, agent.id, message);
+          conversation = conversations.create(request.user.id, agent.id, message ?? "");
+        }
+        if (approvals) {
+          const waiting = pendingCalls(conversation.transcript).map(({ id }) => id);
+          if (waiting.length === 0) {
+            return reply.code(409).send({ error: "Nothing in this conversation is waiting for approval." });
+          }
+          const answered = Object.keys(approvals);
+          if (answered.length !== waiting.length || !waiting.every((id) => Object.hasOwn(approvals, id))) {
+            return reply.code(400).send({ error: "Answer every action that is waiting for approval." });
+          }
         }
 
+        // Tool calls are audited as they happen, before anything else in the turn is saved.
+        await recordUser(db, request.user);
         const abort = new AbortController();
         reply.raw.on("close", () => abort.abort());
 
@@ -118,24 +139,26 @@ export function buildApp({ authenticate, db, models, agents = AGENTS, logger = f
         const send = (event: ChatEvent) => reply.raw.write(`data: ${JSON.stringify(event)}\n\n`);
 
         send({ type: "start", conversationId: conversation.id });
-        let text = "";
         try {
-          const stream = model.stream({
-            model: model.id,
-            system: agent.systemPrompt,
-            messages: [...conversation.messages, { role: "user", content: message }],
-            signal: abort.signal,
-          });
-          for await (const chunk of stream) {
-            text += chunk;
-            send({ type: "text", text: chunk });
-          }
-          await conversations.appendTurn(request.user, conversation, message, text);
+          const end = await runTurn(
+            {
+              user: request.user,
+              agent,
+              model,
+              conversation,
+              store: conversations,
+              db,
+              signal: abort.signal,
+              emit: send,
+              log: request.log,
+            },
+            approvals ? { approvals } : { message: message ?? "" },
+          );
           // Metadata only: prompts and replies may hold employee data, so they stay out of logs.
           const details = { agent: agent.id, model: model.id, conversation: conversation.id };
           await audit(db, request.user.id, "chat", details);
-          request.log.info({ user: request.user.id, ...details }, "chat completed");
-          send({ type: "done" });
+          request.log.info({ user: request.user.id, ...details, end: end.type }, "chat completed");
+          send(end);
         } catch (error) {
           if (!abort.signal.aborted) {
             const { name, status } = error as { name?: string; status?: number };
@@ -143,7 +166,7 @@ export function buildApp({ authenticate, db, models, agents = AGENTS, logger = f
             send({
               type: "error",
               message:
-                error instanceof ProviderError
+                error instanceof ProviderError || error instanceof TurnError
                   ? error.message
                   : "The model request failed. Please try again.",
             });

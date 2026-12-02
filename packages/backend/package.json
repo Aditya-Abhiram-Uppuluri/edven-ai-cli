@@ -14,6 +14,7 @@
   "dependencies": {
     "@anthropic-ai/sdk": "^1.4.0",
     "@electric-sql/pglite": "^0.6.1",
+    "ajv": "^8.20.0",
     "fastify": "^5.12.8",
     "jose": "^6.2.19",
     "openai": "^7.50.0",

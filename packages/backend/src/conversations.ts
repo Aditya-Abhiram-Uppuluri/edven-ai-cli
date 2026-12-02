@@ -1,7 +1,8 @@
 import { randomUUID } from "node:crypto";
-import type { AgentId, ChatMessage, ConversationSummary } from "@edven-ai/protocol";
+import type { AgentId, ConversationSummary } from "@edven-ai/protocol";
 import type { User } from "./auth.ts";
 import type { Db, Queryable } from "./db.ts";
+import type { Entry, ToolResult } from "./providers/types.ts";
 
 export interface Conversation {
   id: string;
@@ -9,7 +10,15 @@ export interface Conversation {
   agent: AgentId;
   title: string;
   updatedAt: string;
-  messages: ChatMessage[];
+  transcript: Entry[];
+}
+
+/** Another request already recorded a result for this tool call. */
+export class AlreadyRecorded extends Error {}
+
+function toEntry({ role, content }: { role: Entry["role"]; content: Record<string, unknown> }): Entry {
+  // Assistant entries saved before tools existed have no toolCalls.
+  return (role === "assistant" ? { role, toolCalls: [], ...content } : { role, ...content }) as Entry;
 }
 
 /** Records the employee, so everything they own can reference them. */
@@ -48,7 +57,7 @@ export class ConversationStore {
       [id, owner],
     );
     if (!row) return undefined;
-    const messages = await this.#db.query<{ role: ChatMessage["role"]; content: { text: string } }>(
+    const rows = await this.#db.query<{ role: Entry["role"]; content: Record<string, unknown> }>(
       "select role, content from messages where conversation_id = $1 order by seq",
       [id],
     );
@@ -58,7 +67,7 @@ export class ConversationStore {
       agent: row.agent,
       title: row.title,
       updatedAt: new Date(row.updated_at).toISOString(),
-      messages: messages.map(({ role, content }) => ({ role, content: content.text })),
+      transcript: rows.map(toEntry),
     };
   }
 
@@ -70,33 +79,53 @@ export class ConversationStore {
       agent,
       title: firstMessage.slice(0, 60),
       updatedAt: new Date().toISOString(),
-      messages: [],
+      transcript: [],
     };
   }
 
-  /** Saves a finished turn. Failed or cancelled turns are never stored. */
-  async appendTurn(user: User, conversation: Conversation, userMessage: string, reply: string): Promise<void> {
-    await this.#db.transaction(async (tx) => {
-      await recordUser(tx, user);
-      // The conflict update locks the row, so concurrent turns in one conversation take turns here.
-      const saved = await tx.query(
-        `insert into conversations (id, owner_id, agent, title) values ($1, $2, $3, $4)
-         on conflict (id) do update set updated_at = now() where conversations.owner_id = excluded.owner_id
-         returning id`,
-        [conversation.id, user.id, conversation.agent, conversation.title],
-      );
-      if (saved.length === 0) throw new Error("Conversation belongs to another user.");
-      const [{ next }] = (await tx.query<{ next: number }>(
-        "select coalesce(max(seq), 0) + 1 as next from messages where conversation_id = $1",
-        [conversation.id],
-      )) as [{ next: number }];
-      await tx.query(
-        `insert into messages (conversation_id, seq, role, content)
-         values ($1, $2, 'user', $3), ($1, $2 + 1, 'assistant', $4)`,
-        [conversation.id, next, JSON.stringify({ text: userMessage }), JSON.stringify({ text: reply })],
-      );
-    });
-    conversation.messages.push({ role: "user", content: userMessage }, { role: "assistant", content: reply });
+  /**
+   * Adds entries to the end of the transcript. Throws AlreadyRecorded if one is a result for a tool call
+   * that already has one.
+   */
+  async append(user: User, conversation: Conversation, entries: Entry[]): Promise<void> {
+    try {
+      await this.#db.transaction(async (tx) => {
+        await recordUser(tx, user);
+        // The conflict update locks the row, so concurrent requests in one conversation take turns here.
+        const saved = await tx.query(
+          `insert into conversations (id, owner_id, agent, title) values ($1, $2, $3, $4)
+           on conflict (id) do update set updated_at = now() where conversations.owner_id = excluded.owner_id
+           returning id`,
+          [conversation.id, user.id, conversation.agent, conversation.title],
+        );
+        if (saved.length === 0) throw new Error("Conversation belongs to another user.");
+        const [{ next }] = (await tx.query<{ next: number }>(
+          "select coalesce(max(seq), 0) + 1 as next from messages where conversation_id = $1",
+          [conversation.id],
+        )) as [{ next: number }];
+        for (const [index, { role, ...content }] of entries.entries()) {
+          await tx.query("insert into messages (conversation_id, seq, role, content) values ($1, $2, $3, $4)", [
+            conversation.id,
+            next + index,
+            role,
+            JSON.stringify(content),
+          ]);
+        }
+      });
+    } catch (error) {
+      if ((error as { constraint?: string }).constraint === "messages_one_result_per_call") {
+        throw new AlreadyRecorded();
+      }
+      throw error;
+    }
+  }
+
+  /** Replaces a tool call's recorded result, e.g. once a write recorded before it ran has finished. */
+  async replaceResult(conversationId: string, { role, ...content }: ToolResult): Promise<void> {
+    await this.#db.query(
+      "update messages set content = $3 where conversation_id = $1 and role = $4 and content->>'callId' = $2",
+      [conversationId, content.callId, JSON.stringify(content), role],
+    );
   }
 }
 

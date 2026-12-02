@@ -1,6 +1,6 @@
 # edven-ai
 
-CLI-only internal AI assistant for Edvenswa. Employees run `edven-ai` on Windows/macOS/Linux. No GUI or web frontend. Thin CLI + centralized backend; organization Microsoft sign-in; selectable Claude/GPT models (others later).
+CLI-only internal AI assistant for Edvenswa. Employees run `edven-ai` on Windows/macOS/Linux. No GUI or web frontend. Thin CLI + centralized backend; organization Microsoft sign-in; selectable Claude/GPT models and open models through Ollama.
 
 ## Agents
 - **General** (default): company-docs Q&A/RAG and general chat.

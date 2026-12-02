@@ -3,12 +3,15 @@ import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import { fileURLToPath } from "node:url";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { AGENTS } from "../../backend/src/agents.ts";
 import { buildApp } from "../../backend/src/app.ts";
 import type { User } from "../../backend/src/auth.ts";
 import type { Db } from "../../backend/src/db.ts";
 import { testDb } from "../../backend/test/helpers.ts";
 import { streamMock } from "../../backend/src/providers/mock.ts";
+import type { Model } from "../../backend/src/models.ts";
 import { ProviderError } from "../../backend/src/providers/types.ts";
+import type { Tool } from "../../backend/src/tools.ts";
 import { assertSafeUrl, parseEvents } from "../src/api.ts";
 
 const MAIN = fileURLToPath(new URL("../src/main.ts", import.meta.url));
@@ -32,11 +35,12 @@ describe("edven-ai against a real backend", () => {
   let db: Db;
   let app: ReturnType<typeof buildApp>;
   const models = () => [
-    { id: "mock", name: "Mock", stream: streamMock },
-    { id: "mock-2", name: "Second", stream: streamMock },
+    { id: "mock", name: "Mock", tools: false, stream: streamMock },
+    { id: "mock-2", name: "Second", tools: false, stream: streamMock },
     {
       id: "fails",
       name: "Fails",
+      tools: false,
       stream: async function* () {
         yield "partial";
         throw new ProviderError("The model declined this request.");
@@ -143,6 +147,83 @@ describe("edven-ai against a real backend", () => {
 
   it("prints its version", async () => {
     expect((await runCli(url, [], ["--version"])).output.trim()).toBe("0.1.0");
+  });
+});
+
+describe("edven-ai with an agent that has tools", () => {
+  const created: string[] = [];
+  const createIssue: Tool<{ title: string }> = {
+    name: "create_issue",
+    description: "Creates an issue",
+    inputSchema: { type: "object", properties: { title: { type: "string" } }, required: ["title"] },
+    access: "write",
+    describe: ({ title }) => `Create issue "${title}"`,
+    run: async ({ title }) => {
+      created.push(title);
+      return `Created issue: ${title}`;
+    },
+  };
+  const lookup: Tool<{ title: string }> = {
+    ...createIssue,
+    name: "find_issue",
+    access: "read",
+    describe: ({ title }) => `Finding "${title}"`,
+    run: async () => "none found",
+  };
+  /** Looks for a duplicate, files the issue the user names, then reports what happened. */
+  const model: Model = {
+    id: "tooly",
+    name: "Tooly",
+    tools: true,
+    stream: async function* ({ transcript }) {
+      const last = transcript.at(-1);
+      if (last?.role === "user") {
+        yield "Checking first. ";
+        yield { name: "find_issue", input: JSON.stringify({ title: last.text }) };
+      } else if (last?.role === "tool" && last.output === "none found") {
+        const title = transcript.findLast((entry) => entry.role === "user");
+        yield { name: "create_issue", input: JSON.stringify({ title: title?.role === "user" ? title.text : "" }) };
+      } else if (last?.role === "tool") {
+        yield `Result: ${last.output}`;
+      }
+    },
+  };
+  let db: Db;
+  let app: ReturnType<typeof buildApp>;
+  let url = "";
+
+  beforeAll(async () => {
+    db = await testDb();
+    const agents = { ...AGENTS, coding: { ...AGENTS.coding, available: true, tools: [lookup, createIssue] as Tool[] } };
+    const user: User = { id: "t:tools", email: "tools@edvenswa.local", roles: [] };
+    app = buildApp({ authenticate: async () => user, db, models: [model], agents });
+    await app.listen({ host: "127.0.0.1", port: 0 });
+    url = `http://127.0.0.1:${(app.server.address() as AddressInfo).port}`;
+  });
+  afterAll(async () => {
+    await app.close();
+    await db.close();
+  });
+
+  it("shows tool activity, asks before a write, and runs it when approved", async () => {
+    const { code, output } = await runCli(url, ["/agent coding", "/tools", "Fix login", "y", "/exit"]);
+    expect(code).toBe(0);
+    expect(output).toContain("create_issue - Creates an issue (asks you first)");
+    expect(output).toContain('↳ Finding "Fix login"');
+    expect(output).toContain("Approval needed:");
+    expect(output).toContain('Create issue "Fix login"');
+    expect(output).toContain('{"title":"Fix login"}');
+    expect(output).toContain("Result: Created issue: Fix login");
+    expect(created).toEqual(["Fix login"]);
+  });
+
+  it("doesn't run a write that isn't approved", async () => {
+    const declined = await runCli(url, ["/agent coding", "Close stale PRs", "n", "/exit"]);
+    expect(declined.output).toContain("Result: The employee declined this action");
+    const unanswered = await runCli(url, ["/agent coding", "Delete branch"]);
+    expect(unanswered.code).toBe(0);
+    expect(unanswered.output).toContain("Not approved. Your next message will cancel it.");
+    expect(created).toEqual(["Fix login"]);
   });
 });
 

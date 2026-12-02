@@ -1,16 +1,17 @@
 import Anthropic from "@anthropic-ai/sdk";
-import { ProviderError, type StreamText } from "./types.ts";
+import { ProviderError, type StreamModel, textMessages } from "./types.ts";
 
-export function createAnthropicProvider(apiKey: string): StreamText {
+/** Text only for now: tool calling isn't built for Claude yet. */
+export function createAnthropicProvider(apiKey: string): StreamModel {
   const client = new Anthropic({ apiKey });
 
-  return async function* ({ model, system, messages, signal }) {
+  return async function* ({ model, system, transcript, signal }) {
     const stream = client.beta.messages.stream(
       {
         model,
         max_tokens: 64000,
         system,
-        messages,
+        messages: textMessages(transcript),
         output_config: { effort: "medium" },
         // If Claude's safety classifiers decline, Anthropic re-runs the request on its recommended model.
         betas: ["server-side-fallback-2026-07-01"],

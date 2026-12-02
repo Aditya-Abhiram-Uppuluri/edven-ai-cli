@@ -138,7 +138,14 @@ export const COMMANDS: Command[] = [
     description: "View the active agent's tools",
     run(session) {
       const { name, tools } = session.agent;
-      session.print(tools.length ? tools.join("\n") : `The ${name} agent has no tools yet.`);
+      if (tools.length === 0) {
+        session.print(`The ${name} agent has no tools yet.`);
+        return;
+      }
+      for (const tool of tools) {
+        const asks = tool.access === "write" ? " (asks you first)" : "";
+        session.print(`  ${tool.name} ${dim(`- ${tool.description}${asks}`)}`);
+      }
     },
   },
   {
