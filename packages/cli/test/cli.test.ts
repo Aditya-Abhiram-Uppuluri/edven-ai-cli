@@ -75,10 +75,10 @@ describe("edven-ai against a real backend", () => {
     expect(named.output).toContain("Active model: Second");
   });
 
-  it("only offers permitted agents and doesn't switch to unbuilt ones", async () => {
+  it("offers every agent and doesn't switch to unbuilt ones", async () => {
     const { output } = await runCli(url, ["/agent", "coding", "/tools", "/exit"]);
     expect(output).toContain("Coding");
-    expect(output).not.toContain("EmPortal");
+    expect(output).toContain("EmPortal");
     expect(output).toContain("The Coding agent isn't available yet.");
     expect(output).toContain("The General agent has no tools yet.");
   });

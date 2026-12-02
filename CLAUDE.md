@@ -5,7 +5,8 @@ CLI-only internal AI assistant for Edvenswa. Employees run `edven-ai` on Windows
 ## Agents
 - **General** (default): company-docs Q&A/RAG and general chat.
 - **Coding**: GitHub code search, analysis, reviews, and coding; writes require backend authorization and user approval.
-- **EmPortal**: management-only, read-only employee/workforce queries via the EmPortal application's raw database.
+- **EmPortal**: read-only employee/workforce queries via the EmPortal application's raw database.
+- Every signed-in employee can select every agent; what they may see or do is authorized per tool on the backend.
 
 ## Non-negotiables
 - Enforce authentication and role/resource/tool permissions **on the backend** for every request; never trust the CLI or model as an authorization boundary.

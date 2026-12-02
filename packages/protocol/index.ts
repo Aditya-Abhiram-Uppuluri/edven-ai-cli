@@ -19,7 +19,7 @@ export interface ModelInfo {
 export interface MeResponse {
   email: string;
   roles: string[];
-  /** Only the agents this user is permitted to use. */
+  /** Every agent. Permissions apply per tool, not per agent. */
   agents: AgentInfo[];
   /** Only the models currently enabled on the backend. */
   models: ModelInfo[];

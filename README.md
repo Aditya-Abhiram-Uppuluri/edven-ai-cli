@@ -17,10 +17,10 @@ edven-ai provides a single CLI application with three specialized AI agents:
 | Agent | Purpose | Access |
 |---|---|---|
 | **General Agent** | General-purpose AI assistance and internal company knowledge retrieval | All authenticated employees, subject to document permissions |
-| **Coding Agent** | GitHub repository intelligence, code assistance, PR reviews, and development workflows | Authorized engineering personnel |
-| **EmPortal Agent** | Workforce intelligence, employee profiles, timesheets, attendance, and skills matching | Authorized management, read-only |
+| **Coding Agent** | GitHub repository intelligence, code assistance, PR reviews, and development workflows | All employees, limited to their own GitHub permissions |
+| **EmPortal Agent** | Workforce intelligence, employee profiles, timesheets, attendance, and skills matching | All employees, read-only, limited to records they may see |
 
-Employees will be able to switch agents and supported LLMs within the same terminal session.
+Every employee can select every agent and switch agents and supported LLMs within the same terminal session. What each employee may see or do is authorized per tool, on the backend.
 
 ## Key Features
 
@@ -80,7 +80,7 @@ Active Model: Claude Sonnet
 Select an agent:
   General Agent (Default)
   Coding Agent
-  EmPortal Agent (Management only)
+  EmPortal Agent
 
 > /model
 
@@ -196,7 +196,7 @@ The CLI will not store production integration credentials or independently autho
 - [ ] **Phase 1 — Foundation:** CLI, backend, authentication, authorization, agent registry, and model router
 - [ ] **Phase 2 — General Agent:** LLM integration, document ingestion, search, and RAG
 - [ ] **Phase 3 — Coding Agent:** GitHub integration, repository analysis, PR workflows, and controlled write operations
-- [ ] **Phase 4 — EmPortal Agent:** Read-only workforce queries with management-specific access controls
+- [ ] **Phase 4 — EmPortal Agent:** Read-only workforce queries with record-level access controls
 - [ ] **Phase 5 — Deployment:** Cross-platform packaging, centralized hosting, security hardening, and employee rollout
 
 ## Getting Started
@@ -226,7 +226,7 @@ Without API keys, the CLI offers a `Mock` model that echoes your message, so eve
 | Path | Contents |
 |---|---|
 | `packages/cli` | The `edven-ai` terminal client. Slash commands live in `src/commands.ts`, Microsoft sign-in in `src/auth.ts` |
-| `packages/backend` | Fastify API. Token validation is in `src/auth.ts`, agents and their required roles in `src/agents.ts`, the model allowlist in `src/models.ts` |
+| `packages/backend` | Fastify API. Token validation is in `src/auth.ts`, agents in `src/agents.ts`, the model allowlist in `src/models.ts` |
 | `packages/protocol` | Types shared by the CLI and backend |
 
 The backend refuses to start without Entra settings unless `EDVEN_ENV=dev`, and the fake identity only binds to localhost.
