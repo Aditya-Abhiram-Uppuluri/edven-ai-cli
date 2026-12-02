@@ -1,4 +1,5 @@
 import { BackendError } from "./api.ts";
+import { SignInError } from "./auth.ts";
 import { bold, dim, red, type Session } from "./session.ts";
 
 interface Command {
@@ -31,13 +32,31 @@ async function choose<T extends { id: string; name: string }>(
   return choice;
 }
 
-function notConnected(session: Session): void {
-  session.print(`Microsoft sign-in isn't connected yet. Signed in with a dev identity: ${session.me.email}`);
+function notConfigured(session: Session): void {
+  session.print(`Microsoft sign-in isn't configured. Using the backend's dev identity: ${session.me.email}`);
 }
 
 export const COMMANDS: Command[] = [
-  { name: "login", description: "Authenticate with your company account", run: notConnected },
-  { name: "logout", description: "End the current session", run: notConnected },
+  {
+    name: "login",
+    description: "Sign in with your company account, or switch accounts",
+    async run(session) {
+      if (!session.signIn) return notConfigured(session);
+      await session.signIn.switchAccount();
+      session.useIdentity(await session.api.me());
+      session.print(`Signed in as ${session.me.email}. Started a new conversation.`);
+    },
+  },
+  {
+    name: "logout",
+    description: "Sign out on this computer and exit",
+    async run(session) {
+      if (!session.signIn) return notConfigured(session);
+      await session.signIn.signOut();
+      session.print("Signed out. Run edven-ai to sign in again.");
+      session.running = false;
+    },
+  },
   {
     name: "agent",
     usage: "[name]",
@@ -158,7 +177,7 @@ export async function handleLine(session: Session, line: string): Promise<void> 
     if (input.startsWith("/")) await runCommand(session, input);
     else await session.send(input);
   } catch (error) {
-    if (!(error instanceof BackendError)) throw error;
+    if (!(error instanceof BackendError || error instanceof SignInError)) throw error;
     session.print(red(error.message));
   }
 }

@@ -159,7 +159,7 @@ Planned technologies:
 |---|---|
 | Language | TypeScript |
 | Runtime | Node.js 24+ (npm workspaces) |
-| CLI | Node built-ins (`readline`), no runtime dependencies |
+| CLI | Node built-ins (`readline`); MSAL for Microsoft sign-in |
 | Backend | Fastify |
 | Authentication | Microsoft Entra ID |
 | LLM Providers | Anthropic / OpenAI |
@@ -201,7 +201,7 @@ The CLI will not store production integration credentials or independently autho
 
 ## Getting Started
 
-The CLI foundation runs locally with a fake dev identity. Microsoft sign-in, company documents, and the Coding and EmPortal agents aren't built yet. Their commands and agents appear in the CLI and report that they aren't available.
+The CLI and backend run locally with either Microsoft Entra sign-in or a fake dev identity. Company documents and the Coding and EmPortal agents aren't built yet. Their agents appear in the CLI and report that they aren't available.
 
 Requires Node.js 24 or later.
 
@@ -225,11 +225,23 @@ Without API keys, the CLI offers a `Mock` model that echoes your message, so eve
 
 | Path | Contents |
 |---|---|
-| `packages/cli` | The `edven-ai` terminal client. Slash commands live in `src/commands.ts` |
-| `packages/backend` | Fastify API. Sign-in is in `src/auth.ts`, agents and their required roles in `src/agents.ts`, the model allowlist in `src/models.ts` |
+| `packages/cli` | The `edven-ai` terminal client. Slash commands live in `src/commands.ts`, Microsoft sign-in in `src/auth.ts` |
+| `packages/backend` | Fastify API. Token validation is in `src/auth.ts`, agents and their required roles in `src/agents.ts`, the model allowlist in `src/models.ts` |
 | `packages/protocol` | Types shared by the CLI and backend |
 
-The backend refuses to start unless `EDVEN_ENV=dev` and bound to localhost, until real authentication exists.
+The backend refuses to start without Entra settings unless `EDVEN_ENV=dev`, and the fake identity only binds to localhost.
+
+### Microsoft sign-in
+
+Set the `ENTRA_*` values in `.env` (see `.env.example`). The CLI signs in through the browser (authorization code with PKCE), keeps tokens in the operating system's credential store (Keychain, DPAPI, or libsecret), renews them silently, and opens the browser again only when Microsoft requires it. `/login` switches accounts; `/logout` removes the cached sign-in.
+
+The backend accepts only v2 access tokens for `edven-ai-api` from your tenant, with the `access_as_user` scope, and identifies employees by `tid` + `oid`. Guests are refused. Entra setup it relies on:
+
+| App registration | Setting |
+|---|---|
+| `edven-ai-cli` | Public client, no secret. Redirect URI `http://localhost` under *Mobile and desktop applications*. Delegated permission to `edven-ai-api` / `access_as_user`. |
+| `edven-ai-api` | Exposes the `access_as_user` scope. `requestedAccessTokenVersion: 2` in the manifest. Optional claim `acct` on access tokens (the backend refuses tokens without it). |
+| Both enterprise apps | *Assignment required* on, with employees assigned. |
 
 ## Project Philosophy
 

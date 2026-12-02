@@ -1,10 +1,11 @@
 import { createInterface } from "node:readline";
 import { ApiClient } from "./api.ts";
+import type { EntraSignIn } from "./auth.ts";
 import { handleLine } from "./commands.ts";
 import { bold, dim, type Io, Session } from "./session.ts";
 
-export async function runRepl(baseUrl: string): Promise<void> {
-  const api = new ApiClient(baseUrl);
+export async function runRepl(baseUrl: string, signIn?: EntraSignIn): Promise<void> {
+  const api = new ApiClient(baseUrl, signIn && ((forceRefresh) => signIn.token(forceRefresh)));
   const me = await api.me();
 
   const terminal = createInterface({ input: process.stdin, output: process.stdout });
@@ -33,7 +34,7 @@ export async function runRepl(baseUrl: string): Promise<void> {
     },
   };
 
-  const session = new Session(api, io, me);
+  const session = new Session(api, io, me, signIn);
   session.print(bold("Welcome to edven-ai"));
   session.print();
   session.print(`Authenticated as: ${me.email}`);

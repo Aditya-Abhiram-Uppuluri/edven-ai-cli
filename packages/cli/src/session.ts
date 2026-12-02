@@ -1,6 +1,7 @@
 import { styleText } from "node:util";
 import type { AgentInfo, MeResponse } from "@edven-ai/protocol";
 import { type ApiClient, BackendError } from "./api.ts";
+import type { EntraSignIn } from "./auth.ts";
 
 export interface Io {
   write(text: string): void;
@@ -17,20 +18,29 @@ export const red = (text: string) => styleText("red", text);
 export class Session {
   readonly api: ApiClient;
   readonly io: Io;
-  readonly me: MeResponse;
-  agent: AgentInfo;
-  model: string | null;
+  /** Undefined when Microsoft sign-in isn't configured and the backend runs with its dev identity. */
+  readonly signIn: EntraSignIn | undefined;
+  me!: MeResponse;
+  agent!: AgentInfo;
+  model!: string | null;
   conversationId: string | undefined;
   running = true;
 
-  constructor(api: ApiClient, io: Io, me: MeResponse) {
+  constructor(api: ApiClient, io: Io, me: MeResponse, signIn?: EntraSignIn) {
     this.api = api;
     this.io = io;
-    this.me = me;
+    this.signIn = signIn;
+    this.useIdentity(me);
+  }
+
+  /** Starts fresh as the given user: their agents, models, and a new conversation. */
+  useIdentity(me: MeResponse): void {
     const general = me.agents.find(({ id }) => id === "general");
     if (!general) throw new Error("The backend didn't offer the General agent.");
+    this.me = me;
     this.agent = general;
     this.model = me.defaultModel;
+    this.conversationId = undefined;
   }
 
   print(line = ""): void {

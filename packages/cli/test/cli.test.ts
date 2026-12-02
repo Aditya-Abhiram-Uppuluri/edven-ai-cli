@@ -15,7 +15,7 @@ const MAIN = fileURLToPath(new URL("../src/main.ts", import.meta.url));
 function runCli(baseUrl: string, input: string[], args: string[] = []) {
   return new Promise<{ code: number | null; output: string }>((resolve) => {
     const child = spawn(process.execPath, [MAIN, ...args], {
-      env: { ...process.env, EDVEN_API_URL: baseUrl, NO_COLOR: "1" },
+      env: { ...process.env, EDVEN_API_URL: baseUrl, NO_COLOR: "1", ENTRA_CLI_CLIENT_ID: "" },
     });
     let output = "";
     child.stdout.on("data", (chunk) => (output += chunk));
@@ -26,7 +26,7 @@ function runCli(baseUrl: string, input: string[], args: string[] = []) {
 }
 
 describe("edven-ai against a real backend", () => {
-  const user: User = { email: "dev@edvenswa.local", roles: ["Engineer"] };
+  const user: User = { id: "t:dev", email: "dev@edvenswa.local", roles: ["Engineer"] };
   const app = buildApp({
     authenticate: async () => user,
     models: [
@@ -97,7 +97,7 @@ describe("edven-ai against a real backend", () => {
     for (const command of ["login", "logout", "agent", "model", "new", "history", "tools", "help", "exit"]) {
       expect(output).toContain(`/${command}`);
     }
-    expect(output).toContain("Microsoft sign-in isn't connected yet");
+    expect(output).toContain("Microsoft sign-in isn't configured");
   });
 
   it("recovers when the first message of a conversation fails", async () => {

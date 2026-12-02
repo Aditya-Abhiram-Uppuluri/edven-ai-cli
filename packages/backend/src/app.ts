@@ -1,7 +1,7 @@
 import type { AgentId, ChatEvent, ChatRequest, ConversationSummary, MeResponse } from "@edven-ai/protocol";
 import Fastify, { type FastifyServerOptions } from "fastify";
 import { type Agent, AGENTS, canUseAgent, toAgentInfo } from "./agents.ts";
-import type { Authenticate, User } from "./auth.ts";
+import { AccessDenied, type Authenticate, type User } from "./auth.ts";
 import { type Conversation, ConversationStore } from "./conversations.ts";
 import type { Model } from "./models.ts";
 import { ProviderError } from "./providers/types.ts";
@@ -44,7 +44,13 @@ export function buildApp({ authenticate, models, agents = AGENTS, logger = false
   app.register(async (v1) => {
     v1.decorateRequest("user", undefined as unknown as User);
     v1.addHook("preHandler", async (request, reply) => {
-      const user = await authenticate(request);
+      let user: User | null;
+      try {
+        user = await authenticate(request);
+      } catch (error) {
+        if (error instanceof AccessDenied) return reply.code(403).send({ error: error.message });
+        throw error;
+      }
       if (!user) return reply.code(401).send({ error: "Sign in required." });
       request.user = user;
     });
@@ -63,11 +69,11 @@ export function buildApp({ authenticate, models, agents = AGENTS, logger = false
     });
 
     v1.get("/conversations", async (request) =>
-      conversations.list(request.user.email).map(summarize),
+      conversations.list(request.user.id).map(summarize),
     );
 
     v1.get<{ Params: { id: string } }>("/conversations/:id", async (request, reply) => {
-      const conversation = conversations.get(request.params.id, request.user.email);
+      const conversation = conversations.get(request.params.id, request.user.id);
       if (!conversation) return reply.code(404).send({ error: "Conversation not found." });
       return { ...summarize(conversation), messages: conversation.messages };
     });
@@ -93,7 +99,7 @@ export function buildApp({ authenticate, models, agents = AGENTS, logger = false
 
         let conversation: Conversation;
         if (conversationId) {
-          const existing = conversations.get(conversationId, request.user.email);
+          const existing = conversations.get(conversationId, request.user.id);
           if (!existing) return reply.code(404).send({ error: "Conversation not found." });
           // One agent per conversation, so one agent's context can't carry into another's.
           if (existing.agent !== agent.id) {
@@ -101,7 +107,7 @@ export function buildApp({ authenticate, models, agents = AGENTS, logger = false
           }
           conversation = existing;
         } else {
-          conversation = conversations.create(request.user.email, agent.id, message);
+          conversation = conversations.create(request.user.id, agent.id, message);
         }
 
         const abort = new AbortController();
@@ -131,7 +137,7 @@ export function buildApp({ authenticate, models, agents = AGENTS, logger = false
           conversations.appendTurn(conversation, message, text);
           // Metadata only: prompts and replies may hold employee data, so they stay out of logs.
           request.log.info(
-            { user: request.user.email, agent: agent.id, model: model.id, conversation: conversation.id },
+            { user: request.user.id, agent: agent.id, model: model.id, conversation: conversation.id },
             "chat completed",
           );
           send({ type: "done" });

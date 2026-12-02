@@ -23,21 +23,37 @@ export function assertSafeUrl(baseUrl: string): void {
   }
 }
 
+/** Returns a backend access token. forceRefresh skips the cached one, e.g. after the backend rejected it. */
+export type GetToken = (forceRefresh: boolean) => Promise<string>;
+
 export class ApiClient {
   #baseUrl: string;
+  #getToken: GetToken | undefined;
 
-  constructor(baseUrl: string) {
+  /** Without getToken, requests carry no credentials: only a dev backend accepts them. */
+  constructor(baseUrl: string, getToken?: GetToken) {
     assertSafeUrl(baseUrl);
     this.#baseUrl = baseUrl.replace(/\/+$/, "");
+    this.#getToken = getToken;
   }
 
-  async #request(path: string, init?: RequestInit): Promise<Response> {
-    let response: Response;
+  async #send(path: string, init: RequestInit, forceRefresh: boolean): Promise<Response> {
+    const headers = new Headers(init.headers);
+    if (this.#getToken) headers.set("authorization", `Bearer ${await this.#getToken(forceRefresh)}`);
     try {
-      response = await fetch(`${this.#baseUrl}${path}`, init);
+      return await fetch(`${this.#baseUrl}${path}`, { ...init, headers });
     } catch (error) {
       if ((error as Error).name === "AbortError") throw error;
       throw new BackendError(`Can't reach the backend at ${this.#baseUrl}. Is it running?`);
+    }
+  }
+
+  async #request(path: string, init: RequestInit = {}): Promise<Response> {
+    let response = await this.#send(path, init, false);
+    if (response.status === 401 && this.#getToken) {
+      // The cached token may have been revoked or expired early: renew it once, then give up.
+      await response.body?.cancel();
+      response = await this.#send(path, init, true);
     }
     if (!response.ok) {
       const body = (await response.json().catch(() => null)) as ApiError | null;

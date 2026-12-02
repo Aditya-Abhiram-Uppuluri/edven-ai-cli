@@ -10,7 +10,7 @@ import { streamMock } from "../src/providers/mock.ts";
 import { ProviderError } from "../src/providers/types.ts";
 
 const mock: Model = { id: "mock", name: "Mock", stream: streamMock };
-const employee: User = { email: "a@edvenswa.local", roles: [] };
+const employee: User = { id: "t:a", email: "a@edvenswa.local", roles: [] };
 
 function appFor(user: User | null = employee, models: Model[] = [mock], logger?: object) {
   return buildApp({ authenticate: async () => user, models, ...(logger ? { logger } : {}) });
@@ -52,7 +52,7 @@ describe("authorization", () => {
   });
 
   it("returns 409, not a reply, for permitted agents that aren't built", async () => {
-    const manager = appFor({ email: "m@edvenswa.local", roles: ["Manager"] });
+    const manager = appFor({ id: "t:m", email: "m@edvenswa.local", roles: ["Manager"] });
     expect((await chat(manager, { agent: "emportal", message: "hi" })).statusCode).toBe(409);
   });
 
@@ -91,7 +91,7 @@ describe("conversations", () => {
     const app = buildApp({ authenticate: async () => user, models: [mock] });
     const { conversationId } = events((await chat(app, { message: "secret" })).payload)[0];
 
-    user = { email: "b@edvenswa.local", roles: [] };
+    user = { id: "t:b", email: "b@edvenswa.local", roles: [] };
     expect((await app.inject({ url: `/v1/conversations/${conversationId}` })).statusCode).toBe(404);
     expect((await chat(app, { message: "hi", conversationId })).statusCode).toBe(404);
     expect((await app.inject({ url: "/v1/conversations" })).json()).toEqual([]);
@@ -99,7 +99,7 @@ describe("conversations", () => {
 
   it("doesn't let a conversation move to another agent", async () => {
     const app = buildApp({
-      authenticate: async () => ({ email: "e@edvenswa.local", roles: ["Engineer"] }),
+      authenticate: async () => ({ id: "t:e", email: "e@edvenswa.local", roles: ["Engineer"] }),
       models: [mock],
       agents: { ...AGENTS, coding: { ...AGENTS.coding, available: true } },
     });
@@ -178,10 +178,26 @@ describe("provider failures", () => {
 });
 
 describe("config", () => {
-  it("refuses to start outside dev mode, since real auth doesn't exist yet", () => {
-    expect(() => loadConfig({})).toThrow(/Real authentication/);
-    expect(() => loadConfig({ EDVEN_ENV: "production" })).toThrow(/Real authentication/);
+  it("refuses to start without Entra settings outside dev mode", () => {
+    expect(() => loadConfig({})).toThrow(/ENTRA_TENANT_ID/);
+    expect(() => loadConfig({ EDVEN_ENV: "production" })).toThrow(/ENTRA_TENANT_ID/);
   });
+
+  const tenant = "11111111-1111-1111-1111-111111111111";
+  const api = "22222222-2222-2222-2222-222222222222";
+
+  it("uses Entra sign-in, without the Mock model, when Entra is configured", () => {
+    const config = loadConfig({ ENTRA_TENANT_ID: tenant, ENTRA_API_CLIENT_ID: api, HOST: "0.0.0.0" });
+    expect(config.auth).toEqual({ type: "entra", tenantId: tenant, audience: api });
+    expect(config.mockModel).toBe(false);
+  });
+
+  it.each([{ ENTRA_TENANT_ID: tenant }, { ENTRA_API_CLIENT_ID: api }, { ENTRA_TENANT_ID: "common", ENTRA_API_CLIENT_ID: api }])(
+    "rejects incomplete or invalid Entra settings %j",
+    (env) => {
+      expect(() => loadConfig(env)).toThrow(/GUIDs/);
+    },
+  );
 
   it("refuses to expose dev mode beyond localhost", () => {
     expect(() => loadConfig({ EDVEN_ENV: "dev", HOST: "0.0.0.0" })).toThrow(/localhost/);
@@ -189,7 +205,8 @@ describe("config", () => {
 
   it("parses dev identity roles", async () => {
     const config = loadConfig({ EDVEN_ENV: "dev", EDVEN_DEV_ROLES: "Manager, Engineer" });
-    const user = await devAuthenticate(config.devIdentity)({} as never);
+    if (config.auth.type !== "dev") throw new Error("expected dev auth");
+    const user = await devAuthenticate(config.auth.identity)({} as never);
     expect(user?.roles).toEqual(["Manager", "Engineer"]);
   });
 });
