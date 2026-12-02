@@ -226,10 +226,24 @@ Without API keys, the CLI offers a `Mock` model that echoes your message, so eve
 | Path | Contents |
 |---|---|
 | `packages/cli` | The `edven-ai` terminal client. Slash commands live in `src/commands.ts`, Microsoft sign-in in `src/auth.ts` |
-| `packages/backend` | Fastify API. Token validation is in `src/auth.ts`, agents in `src/agents.ts`, the model allowlist in `src/models.ts` |
+| `packages/backend` | Fastify API. Token validation is in `src/auth.ts`, agents in `src/agents.ts`, the model allowlist in `src/models.ts`, storage in `src/db.ts`, `src/conversations.ts`, and `migrations/` |
 | `packages/protocol` | Types shared by the CLI and backend |
 
 The backend refuses to start without Entra settings unless `EDVEN_ENV=dev`, and the fake identity only binds to localhost.
+
+### Database
+
+Conversations, employees, and an audit log are stored in PostgreSQL. Set `DATABASE_URL`, for example `postgres://localhost/edven_ai`; the backend applies `packages/backend/migrations/*.sql` when it starts. In dev mode you can leave it empty to use an in-memory database ([PGlite](https://pglite.dev)) that is lost when the backend stops. The tests use the in-memory database, so they need no Postgres server.
+
+On macOS:
+
+```bash
+brew install postgresql@17
+brew services start postgresql@17
+createdb edven_ai
+```
+
+The audit log records who used which agent and model, never prompts or replies.
 
 ### Microsoft sign-in
 

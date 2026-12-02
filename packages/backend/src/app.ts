@@ -2,7 +2,8 @@ import type { AgentId, ChatEvent, ChatRequest, ConversationSummary, MeResponse }
 import Fastify, { type FastifyServerOptions } from "fastify";
 import { type Agent, AGENTS, toAgentInfo } from "./agents.ts";
 import { AccessDenied, type Authenticate, type User } from "./auth.ts";
-import { type Conversation, ConversationStore } from "./conversations.ts";
+import { audit, type Conversation, ConversationStore, recordUser } from "./conversations.ts";
+import type { Db } from "./db.ts";
 import type { Model } from "./models.ts";
 import { ProviderError } from "./providers/types.ts";
 
@@ -14,6 +15,8 @@ declare module "fastify" {
 
 interface AppOptions {
   authenticate: Authenticate;
+  /** Migrated and ready. */
+  db: Db;
   models: Model[];
   agents?: Record<AgentId, Agent>;
   logger?: FastifyServerOptions["logger"];
@@ -35,9 +38,9 @@ function summarize({ id, agent, title, updatedAt }: Conversation): ConversationS
   return { id, agent, title, updatedAt };
 }
 
-export function buildApp({ authenticate, models, agents = AGENTS, logger = false }: AppOptions) {
+export function buildApp({ authenticate, db, models, agents = AGENTS, logger = false }: AppOptions) {
   const app = Fastify({ logger, bodyLimit: 1024 * 1024 });
-  const conversations = new ConversationStore();
+  const conversations = new ConversationStore(db);
 
   app.get("/health", async () => ({ status: "ok" }));
 
@@ -56,6 +59,7 @@ export function buildApp({ authenticate, models, agents = AGENTS, logger = false
     });
 
     v1.get("/me", async (request): Promise<MeResponse> => {
+      await recordUser(db, request.user);
       const { email, roles } = request.user;
       return {
         email,
@@ -66,12 +70,10 @@ export function buildApp({ authenticate, models, agents = AGENTS, logger = false
       };
     });
 
-    v1.get("/conversations", async (request) =>
-      conversations.list(request.user.id).map(summarize),
-    );
+    v1.get("/conversations", async (request) => conversations.list(request.user.id));
 
     v1.get<{ Params: { id: string } }>("/conversations/:id", async (request, reply) => {
-      const conversation = conversations.get(request.params.id, request.user.id);
+      const conversation = await conversations.get(request.params.id, request.user.id);
       if (!conversation) return reply.code(404).send({ error: "Conversation not found." });
       return { ...summarize(conversation), messages: conversation.messages };
     });
@@ -93,7 +95,7 @@ export function buildApp({ authenticate, models, agents = AGENTS, logger = false
 
         let conversation: Conversation;
         if (conversationId) {
-          const existing = conversations.get(conversationId, request.user.id);
+          const existing = await conversations.get(conversationId, request.user.id);
           if (!existing) return reply.code(404).send({ error: "Conversation not found." });
           // One agent per conversation, so one agent's context can't carry into another's.
           if (existing.agent !== agent.id) {
@@ -128,12 +130,11 @@ export function buildApp({ authenticate, models, agents = AGENTS, logger = false
             text += chunk;
             send({ type: "text", text: chunk });
           }
-          conversations.appendTurn(conversation, message, text);
+          await conversations.appendTurn(request.user, conversation, message, text);
           // Metadata only: prompts and replies may hold employee data, so they stay out of logs.
-          request.log.info(
-            { user: request.user.id, agent: agent.id, model: model.id, conversation: conversation.id },
-            "chat completed",
-          );
+          const details = { agent: agent.id, model: model.id, conversation: conversation.id };
+          await audit(db, request.user.id, "chat", details);
+          request.log.info({ user: request.user.id, ...details }, "chat completed");
           send({ type: "done" });
         } catch (error) {
           if (!abort.signal.aborted) {
