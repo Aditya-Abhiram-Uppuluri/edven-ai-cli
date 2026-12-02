@@ -15,7 +15,7 @@ const MAIN = fileURLToPath(new URL("../src/main.ts", import.meta.url));
 function runCli(baseUrl: string, input: string[], args: string[] = []) {
   return new Promise<{ code: number | null; output: string }>((resolve) => {
     const child = spawn(process.execPath, [MAIN, ...args], {
-      env: { ...process.env, EDVEN_API_URL: baseUrl, NO_COLOR: "1", ENTRA_CLI_CLIENT_ID: "" },
+      env: { ...process.env, EDVEN_API_URL: baseUrl, NO_COLOR: "1", EDVEN_CLI_CLIENT_ID: "" },
     });
     let output = "";
     child.stdout.on("data", (chunk) => (output += chunk));

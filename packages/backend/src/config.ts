@@ -19,7 +19,7 @@ function isLoopback(host: string): boolean {
 }
 
 /**
- * Fails closed: Microsoft Entra sign-in when ENTRA_TENANT_ID is set, otherwise the fake identity,
+ * Fails closed: Microsoft Entra sign-in when EDVEN_ENTRA_TENANT_ID is set, otherwise the fake identity,
  * which only ever runs in explicit dev mode on loopback.
  */
 export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
@@ -31,11 +31,11 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
   }
 
   let auth: Config["auth"];
-  if (env.ENTRA_TENANT_ID || env.ENTRA_API_CLIENT_ID) {
-    const tenantId = env.ENTRA_TENANT_ID ?? "";
-    const audience = env.ENTRA_API_CLIENT_ID ?? "";
+  if (env.EDVEN_ENTRA_TENANT_ID || env.EDVEN_API_CLIENT_ID) {
+    const tenantId = env.EDVEN_ENTRA_TENANT_ID ?? "";
+    const audience = env.EDVEN_API_CLIENT_ID ?? "";
     if (!GUID.test(tenantId) || !GUID.test(audience)) {
-      throw new Error("ENTRA_TENANT_ID and ENTRA_API_CLIENT_ID must both be set to GUIDs.");
+      throw new Error("EDVEN_ENTRA_TENANT_ID and EDVEN_API_CLIENT_ID must both be set to GUIDs.");
     }
     auth = { type: "entra", tenantId, audience };
   } else if (dev) {
@@ -54,7 +54,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     };
   } else {
     throw new Error(
-      "Set ENTRA_TENANT_ID and ENTRA_API_CLIENT_ID for Microsoft sign-in, or EDVEN_ENV=dev to run locally with a fake identity.",
+      "Set EDVEN_ENTRA_TENANT_ID and EDVEN_API_CLIENT_ID for Microsoft sign-in, or EDVEN_ENV=dev to run locally with a fake identity.",
     );
   }
 

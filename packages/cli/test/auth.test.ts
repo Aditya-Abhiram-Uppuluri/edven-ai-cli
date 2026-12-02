@@ -153,9 +153,9 @@ describe("entraSettings", () => {
   });
 
   it("requires the tenant and API scope with it", () => {
-    expect(() => entraSettings({ ENTRA_CLI_CLIENT_ID: "c" })).toThrow(SignInError);
+    expect(() => entraSettings({ EDVEN_CLI_CLIENT_ID: "c" })).toThrow(SignInError);
     expect(
-      entraSettings({ ENTRA_CLI_CLIENT_ID: "c", ENTRA_TENANT_ID: "t", ENTRA_API_SCOPE: "api://x/access_as_user" }),
+      entraSettings({ EDVEN_CLI_CLIENT_ID: "c", EDVEN_ENTRA_TENANT_ID: "t", EDVEN_API_SCOPE: "api://x/access_as_user" }),
     ).toEqual({ clientId: "c", tenantId: "t", scope: "api://x/access_as_user" });
   });
 });

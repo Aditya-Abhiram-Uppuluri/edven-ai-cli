@@ -12,10 +12,10 @@ Options:
   --help      Print this help
 
 Environment:
-  EDVEN_API_URL         Backend URL (default: http://127.0.0.1:8787)
-  ENTRA_TENANT_ID       Microsoft Entra tenant id
-  ENTRA_CLI_CLIENT_ID   edven-ai-cli app registration id (enables Microsoft sign-in)
-  ENTRA_API_SCOPE       edven-ai-api scope, e.g. api://<api-client-id>/access_as_user
+  EDVEN_API_URL           Backend URL (default: http://127.0.0.1:8787)
+  EDVEN_ENTRA_TENANT_ID   Microsoft Entra tenant id
+  EDVEN_CLI_CLIENT_ID     edven-ai-cli app registration id (enables Microsoft sign-in)
+  EDVEN_API_SCOPE         edven-ai-api delegated scope, e.g. api://<api-client-id>/access_as_user
 `;
 
 try {

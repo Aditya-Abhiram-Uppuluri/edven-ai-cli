@@ -21,12 +21,12 @@ export interface EntraSettings {
   scope: string;
 }
 
-/** Microsoft sign-in is on when ENTRA_CLI_CLIENT_ID is set. Otherwise the CLI talks to a dev backend without a token. */
+/** Microsoft sign-in is on when EDVEN_CLI_CLIENT_ID is set. Otherwise the CLI talks to a dev backend without a token. */
 export function entraSettings(env: NodeJS.ProcessEnv = process.env): EntraSettings | undefined {
-  if (!env.ENTRA_CLI_CLIENT_ID) return undefined;
-  const { ENTRA_TENANT_ID: tenantId, ENTRA_CLI_CLIENT_ID: clientId, ENTRA_API_SCOPE: scope } = env;
+  if (!env.EDVEN_CLI_CLIENT_ID) return undefined;
+  const { EDVEN_ENTRA_TENANT_ID: tenantId, EDVEN_CLI_CLIENT_ID: clientId, EDVEN_API_SCOPE: scope } = env;
   if (!tenantId || !scope) {
-    throw new SignInError("Set ENTRA_TENANT_ID and ENTRA_API_SCOPE along with ENTRA_CLI_CLIENT_ID.");
+    throw new SignInError("Set EDVEN_ENTRA_TENANT_ID and EDVEN_API_SCOPE along with EDVEN_CLI_CLIENT_ID.");
   }
   return { tenantId, clientId, scope };
 }

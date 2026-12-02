@@ -233,7 +233,7 @@ The backend refuses to start without Entra settings unless `EDVEN_ENV=dev`, and 
 
 ### Microsoft sign-in
 
-Set the `ENTRA_*` values in `.env` (see `.env.example`). The CLI signs in through the browser (authorization code with PKCE), keeps tokens in the operating system's credential store (Keychain, DPAPI, or libsecret), renews them silently, and opens the browser again only when Microsoft requires it. `/login` switches accounts; `/logout` removes the cached sign-in.
+Set `EDVEN_ENTRA_TENANT_ID`, `EDVEN_API_CLIENT_ID`, `EDVEN_CLI_CLIENT_ID`, and `EDVEN_API_SCOPE` in `.env` (see `.env.example`). The CLI signs in through the browser (authorization code with PKCE), keeps tokens in the operating system's credential store (Keychain, DPAPI, or libsecret), renews them silently, and opens the browser again only when Microsoft requires it. `/login` switches accounts; `/logout` removes the cached sign-in.
 
 The backend accepts only v2 access tokens for `edven-ai-api` from your tenant, with the `access_as_user` scope, and identifies employees by `tid` + `oid`. Guests are refused. Entra setup it relies on:
 

@@ -179,20 +179,20 @@ describe("provider failures", () => {
 
 describe("config", () => {
   it("refuses to start without Entra settings outside dev mode", () => {
-    expect(() => loadConfig({})).toThrow(/ENTRA_TENANT_ID/);
-    expect(() => loadConfig({ EDVEN_ENV: "production" })).toThrow(/ENTRA_TENANT_ID/);
+    expect(() => loadConfig({})).toThrow(/EDVEN_ENTRA_TENANT_ID/);
+    expect(() => loadConfig({ EDVEN_ENV: "production" })).toThrow(/EDVEN_ENTRA_TENANT_ID/);
   });
 
   const tenant = "11111111-1111-1111-1111-111111111111";
   const api = "22222222-2222-2222-2222-222222222222";
 
   it("uses Entra sign-in, without the Mock model, when Entra is configured", () => {
-    const config = loadConfig({ ENTRA_TENANT_ID: tenant, ENTRA_API_CLIENT_ID: api, HOST: "0.0.0.0" });
+    const config = loadConfig({ EDVEN_ENTRA_TENANT_ID: tenant, EDVEN_API_CLIENT_ID: api, HOST: "0.0.0.0" });
     expect(config.auth).toEqual({ type: "entra", tenantId: tenant, audience: api });
     expect(config.mockModel).toBe(false);
   });
 
-  it.each([{ ENTRA_TENANT_ID: tenant }, { ENTRA_API_CLIENT_ID: api }, { ENTRA_TENANT_ID: "common", ENTRA_API_CLIENT_ID: api }])(
+  it.each([{ EDVEN_ENTRA_TENANT_ID: tenant }, { EDVEN_API_CLIENT_ID: api }, { EDVEN_ENTRA_TENANT_ID: "common", EDVEN_API_CLIENT_ID: api }])(
     "rejects incomplete or invalid Entra settings %j",
     (env) => {
       expect(() => loadConfig(env)).toThrow(/GUIDs/);
