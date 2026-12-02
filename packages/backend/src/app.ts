@@ -1,6 +1,6 @@
 import type { AgentId, ChatEvent, ChatRequest, ConversationSummary, MeResponse } from "@edven-ai/protocol";
 import Fastify, { type FastifyServerOptions } from "fastify";
-import { type Agent, AGENTS, canUseAgent, toAgentInfo } from "./agents.ts";
+import { type Agent, AGENTS, toAgentInfo } from "./agents.ts";
 import { AccessDenied, type Authenticate, type User } from "./auth.ts";
 import { type Conversation, ConversationStore } from "./conversations.ts";
 import type { Model } from "./models.ts";
@@ -60,9 +60,7 @@ export function buildApp({ authenticate, models, agents = AGENTS, logger = false
       return {
         email,
         roles,
-        agents: Object.values(agents)
-          .filter((agent) => canUseAgent(request.user, agent))
-          .map(toAgentInfo),
+        agents: Object.values(agents).map(toAgentInfo),
         models: models.map(({ id, name }) => ({ id, name })),
         defaultModel: models[0]?.id ?? null,
       };
@@ -85,10 +83,6 @@ export function buildApp({ authenticate, models, agents = AGENTS, logger = false
         const { model: modelId, message, conversationId } = request.body;
         const agent = agents[request.body.agent];
 
-        // Authorization comes first, so denied users learn nothing else about the agent.
-        if (!canUseAgent(request.user, agent)) {
-          return reply.code(403).send({ error: `You don't have access to the ${agent.name} agent.` });
-        }
         if (!agent.available) {
           return reply.code(409).send({ error: `The ${agent.name} agent isn't available yet.` });
         }

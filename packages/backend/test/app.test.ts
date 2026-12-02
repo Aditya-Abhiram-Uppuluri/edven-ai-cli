@@ -42,18 +42,13 @@ describe("authentication", () => {
 });
 
 describe("authorization", () => {
-  it("hides agents the user can't use", async () => {
+  it("offers every agent to every employee, whatever their roles", async () => {
     const me = (await appFor().inject({ url: "/v1/me" })).json();
-    expect(me.agents.map((agent: { id: string }) => agent.id)).toEqual(["general"]);
+    expect(me.agents.map((agent: { id: string }) => agent.id)).toEqual(["general", "coding", "emportal"]);
   });
 
-  it.each(["emportal", "coding"])("returns 403 when calling %s directly without the role", async (agent) => {
-    expect((await chat(appFor(), { agent, message: "hi" })).statusCode).toBe(403);
-  });
-
-  it("returns 409, not a reply, for permitted agents that aren't built", async () => {
-    const manager = appFor({ id: "t:m", email: "m@edvenswa.local", roles: ["Manager"] });
-    expect((await chat(manager, { agent: "emportal", message: "hi" })).statusCode).toBe(409);
+  it.each(["emportal", "coding"])("returns 409, not a reply, for %s while it isn't built", async (agent) => {
+    expect((await chat(appFor(), { agent, message: "hi" })).statusCode).toBe(409);
   });
 
   it("rejects models outside the allowlist", async () => {
