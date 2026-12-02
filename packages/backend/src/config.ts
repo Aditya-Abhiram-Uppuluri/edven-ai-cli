@@ -11,6 +11,8 @@ export interface Config {
   databaseUrl?: string;
   anthropicApiKey?: string;
   openaiApiKey?: string;
+  /** Open models served by Ollama, which can call tools. */
+  ollama?: { url: string; models: string[] };
   mockModel: boolean;
 }
 
@@ -60,6 +62,12 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     );
   }
 
+  const ollamaModels = (env.OLLAMA_MODELS ?? "").split(",").map((name) => name.trim()).filter(Boolean);
+  const ollamaUrl = env.OLLAMA_URL || "http://127.0.0.1:11434";
+  if (ollamaModels.length > 0 && !URL.canParse(ollamaUrl)) {
+    throw new Error(`Invalid OLLAMA_URL: ${ollamaUrl}`);
+  }
+
   const databaseUrl = env.DATABASE_URL || undefined;
   if (!databaseUrl && !dev) {
     throw new Error("Set DATABASE_URL to the Postgres database, e.g. postgres://localhost/edven_ai.");
@@ -73,6 +81,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     ...(databaseUrl ? { databaseUrl } : {}),
     anthropicApiKey: env.ANTHROPIC_API_KEY || undefined,
     openaiApiKey: env.OPENAI_API_KEY || undefined,
+    ...(ollamaModels.length > 0 ? { ollama: { url: ollamaUrl.replace(/\/+$/, ""), models: ollamaModels } } : {}),
     mockModel: dev,
   };
 }

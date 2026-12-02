@@ -1,12 +1,13 @@
 import OpenAI from "openai";
-import { ProviderError, type StreamText } from "./types.ts";
+import { ProviderError, type StreamModel, textMessages } from "./types.ts";
 
-export function createOpenAIProvider(apiKey: string): StreamText {
+/** Text only for now: tool calling isn't built for GPT yet. */
+export function createOpenAIProvider(apiKey: string): StreamModel {
   const client = new OpenAI({ apiKey });
 
-  return async function* ({ model, system, messages, signal }) {
+  return async function* ({ model, system, transcript, signal }) {
     const stream = await client.responses.create(
-      { model, instructions: system, input: messages, stream: true },
+      { model, instructions: system, input: textMessages(transcript), stream: true },
       { signal },
     );
 

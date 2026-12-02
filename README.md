@@ -30,7 +30,7 @@ Three independently configured agents operating through a shared backend, with d
 
 ### Multi-Model Support
 
-A model-agnostic architecture designed to support multiple LLM providers, including Anthropic Claude and OpenAI GPT models.
+A model-agnostic architecture designed to support multiple LLM providers, including Anthropic Claude and OpenAI GPT models, and open models such as Qwen run through [Ollama](https://ollama.com).
 
 ### Enterprise Authentication
 
@@ -207,13 +207,22 @@ Requires Node.js 24 or later.
 
 ```bash
 npm install
-cp .env.example .env    # add ANTHROPIC_API_KEY and/or OPENAI_API_KEY for real models
+cp .env.example .env    # add API keys or OLLAMA_MODELS for real models
 
 npm run backend         # terminal 1
 npm run cli             # terminal 2
 ```
 
 Without API keys, the CLI offers a `Mock` model that echoes your message, so everything except real model replies works.
+
+To use an open model on your own machine instead:
+
+```bash
+brew install ollama && brew services start ollama
+ollama pull qwen3:8b
+# then in .env:
+OLLAMA_MODELS=qwen3:8b
+```
 
 | Command | Purpose |
 |---|---|
@@ -226,7 +235,7 @@ Without API keys, the CLI offers a `Mock` model that echoes your message, so eve
 | Path | Contents |
 |---|---|
 | `packages/cli` | The `edven-ai` terminal client. Slash commands live in `src/commands.ts`, Microsoft sign-in in `src/auth.ts` |
-| `packages/backend` | Fastify API. Token validation is in `src/auth.ts`, agents in `src/agents.ts`, the model allowlist in `src/models.ts`, storage in `src/db.ts`, `src/conversations.ts`, and `migrations/` |
+| `packages/backend` | Fastify API. Token validation is in `src/auth.ts`, agents in `src/agents.ts`, the model allowlist in `src/models.ts`, storage in `src/db.ts`, `src/conversations.ts`, and `migrations/`, tools in `src/tools.ts`, and the tool-calling loop in `src/turn.ts` |
 | `packages/protocol` | Types shared by the CLI and backend |
 
 The backend refuses to start without Entra settings unless `EDVEN_ENV=dev`, and the fake identity only binds to localhost.
@@ -243,7 +252,13 @@ brew services start postgresql@17
 createdb edven_ai
 ```
 
-The audit log records who used which agent and model, never prompts or replies.
+The audit log records who used which agent and model, and every tool call and its outcome, never prompts, replies, or tool inputs.
+
+### Tools and approvals
+
+Agents act through tools defined on the backend (`src/tools.ts`). For every call the model makes, the backend checks the input against the tool's schema and runs the tool's own authorization check for that employee. Tools that only read run straight away. A tool that changes anything stops the turn: the CLI shows what it will do, in words written by the backend from the checked input, and runs it only if the employee answers `y`. A write is recorded before it runs, so it can't run twice. A new message instead of an answer cancels it.
+
+Tool calling works with models served through Ollama. Claude and GPT models are text-only for now, so agents with tools ask for another model.
 
 ### Microsoft sign-in
 

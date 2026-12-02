@@ -29,7 +29,7 @@ beforeAll(async () => {
   app = buildApp({
     authenticate: entraAuthenticate({ tenantId: tenant, audience: api, keys: createLocalJWKSet({ keys: [jwk] }) }),
     db,
-    models: [{ id: "mock", name: "Mock", stream: streamMock }],
+    models: [{ id: "mock", name: "Mock", tools: false, stream: streamMock }],
   });
 });
 

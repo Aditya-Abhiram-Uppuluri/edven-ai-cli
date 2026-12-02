@@ -7,12 +7,12 @@ import { devAuthenticate, type User } from "../src/auth.ts";
 import { loadConfig } from "../src/config.ts";
 import { ConversationStore } from "../src/conversations.ts";
 import { type Db, migrate } from "../src/db.ts";
-import type { Model } from "../src/models.ts";
+import { loadModels, type Model } from "../src/models.ts";
 import { streamMock } from "../src/providers/mock.ts";
 import { ProviderError } from "../src/providers/types.ts";
 import { newEmployee, testDb } from "./helpers.ts";
 
-const mock: Model = { id: "mock", name: "Mock", stream: streamMock };
+const mock: Model = { id: "mock", name: "Mock", tools: false, stream: streamMock };
 
 let db: Db;
 beforeAll(async () => {
@@ -119,6 +119,7 @@ describe("conversations", () => {
     const slow: Model = {
       id: "mock",
       name: "Mock",
+      tools: false,
       stream: async function* ({ signal }) {
         yield "partial";
         await new Promise((resolve) => signal.addEventListener("abort", resolve));
@@ -178,16 +179,18 @@ describe("persistence", () => {
     const store = new ConversationStore(db);
     const owner = newEmployee();
     const conversation = store.create(owner.id, "general", "mine");
-    await store.appendTurn(owner, conversation, "mine", "ok");
-    await expect(store.appendTurn(newEmployee(), conversation, "theirs", "no")).rejects.toThrow(/another user/);
-    expect((await store.get(conversation.id, owner.id))?.messages).toHaveLength(2);
+    await store.append(owner, conversation, [{ role: "user", text: "mine" }]);
+    await expect(store.append(newEmployee(), conversation, [{ role: "user", text: "theirs" }])).rejects.toThrow(
+      /another user/,
+    );
+    expect((await store.get(conversation.id, owner.id))?.transcript).toEqual([{ role: "user", text: "mine" }]);
   });
 
   it("applies each migration once", async () => {
     await migrate(db);
     await migrate(db);
     const applied = await db.query<{ name: string }>("select name from schema_migrations");
-    expect(applied.map(({ name }) => name)).toEqual(["0001_init.sql"]);
+    expect(applied.map(({ name }) => name)).toEqual(["0001_init.sql", "0002_tool_results.sql"]);
   });
 });
 
@@ -195,6 +198,7 @@ describe("provider failures", () => {
   const failing = (error: Error): Model => ({
     id: "mock",
     name: "Mock",
+    tools: false,
     stream: async function* () {
       yield "partial";
       throw error;
@@ -261,6 +265,20 @@ describe("config", () => {
       expect(() => loadConfig(env)).toThrow(/GUIDs/);
     },
   );
+
+  it("offers Ollama models, which can call tools, only when listed", () => {
+    expect(loadModels(loadConfig({ EDVEN_ENV: "dev" })).map(({ id }) => id)).toEqual(["mock"]);
+    const config = loadConfig({ EDVEN_ENV: "dev", OLLAMA_MODELS: " qwen3:8b, llama4 ,", OLLAMA_URL: "http://gpu:11434/" });
+    expect(config.ollama).toEqual({ url: "http://gpu:11434", models: ["qwen3:8b", "llama4"] });
+    expect(loadModels(config).map(({ id, tools }) => `${id}:${tools}`)).toEqual([
+      "qwen3:8b:true",
+      "llama4:true",
+      "mock:false",
+    ]);
+    expect(() => loadConfig({ EDVEN_ENV: "dev", OLLAMA_MODELS: "qwen3:8b", OLLAMA_URL: "not a url" })).toThrow(
+      /OLLAMA_URL/,
+    );
+  });
 
   it("refuses to expose dev mode beyond localhost", () => {
     expect(() => loadConfig({ EDVEN_ENV: "dev", HOST: "0.0.0.0" })).toThrow(/localhost/);
